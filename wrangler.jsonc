@@ -5,6 +5,7 @@
   "compatibility_date": "2026-10-13",
   "compatibility_flags": ["nodejs_compat"],
   "secrets": { "required": ["ADMIN_PASSWORD"] },
+  "assets": { "directory": "./public" },
   "durable_objects": {
     "bindings": [
       { "name": "MC_PROBE", "class_name": "MinecraftProbe" },

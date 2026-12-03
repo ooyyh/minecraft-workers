@@ -8,6 +8,7 @@ import { authenticated, login, cookie, CLEAR_COOKIE } from "./auth";
 import { page } from "./page";
 import { apiDocs } from "./docs";
 import { worldViewScript } from "./world-view";
+import { limitedJSON, RequestBodyError } from "./request-body";
 export { MinecraftBot };
 export async function probe(target: ServerTarget = DEFAULT_TARGET) {
   const started = Date.now();
@@ -56,23 +57,26 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname;
     const headers = { "Cache-Control": "no-store" };
-    if (path === "/" && request.method === "GET") return new Response(page, { headers: { "Content-Type": "text/html; charset=utf-8", ...headers, "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'unsafe-inline'; connect-src 'self' https://cdn.jsdelivr.net; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" } });
+    if (path.startsWith("/api/") && request.method !== "GET") {
+      const origin = request.headers.get("Origin");
+      if (origin && origin !== new URL(request.url).origin) return Response.json({ error: "跨站请求已拒绝" }, { status: 403, headers });
+    }
+    if (path === "/" && request.method === "GET") return new Response(page, { headers: { "Content-Type": "text/html; charset=utf-8", ...headers, "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" } });
     if (path === "/docs" && request.method === "GET") return new Response(apiDocs, { headers: { "Content-Type": "text/html; charset=utf-8", ...headers } });
     if (path === "/world.js" && request.method === "GET") return new Response(worldViewScript, { headers: { "Content-Type": "text/javascript; charset=utf-8", ...headers, "X-Content-Type-Options": "nosniff" } });
     if (path === "/api/login" && request.method === "POST") {
-      const body = await limitedJSON(request);
-      if (!body || typeof body.username !== "string" || typeof body.password !== "string") return Response.json({ error: "登录参数不正确" }, { status: 400 });
-      const token = await login(env, body.username, body.password);
-      if (!token) return Response.json({ error: "管理员或密码错误" }, { status: 401 });
-      return Response.json({ ok: true }, { headers: { ...headers, "Set-Cookie": cookie(token) } });
+      try {
+        const body = await limitedJSON(request);
+        if (!body || typeof body.username !== "string" || typeof body.password !== "string") return Response.json({ error: "登录参数不正确" }, { status: 400, headers });
+        const token = await login(env, body.username, body.password);
+        if (!token) return Response.json({ error: "管理员或密码错误" }, { status: 401, headers });
+        return Response.json({ ok: true }, { headers: { ...headers, "Set-Cookie": cookie(token) } });
+      } catch (error) {
+        if (error instanceof RequestBodyError) return Response.json({ error: error.message }, { status: error.status, headers });
+        return Response.json({ error: "登录服务暂时不可用，请稍后重试" }, { status: 503, headers });
+      }
     }
     if (path.startsWith("/api/")) {
-      if (request.method !== "GET") {
-        const origin = request.headers.get("Origin");
-        if (origin && origin !== new URL(request.url).origin) {
-          return Response.json({ error: "跨站请求已拒绝" }, { status: 403, headers });
-        }
-      }
       if (!await authenticated(request, env)) return Response.json({ error: "请先登录" }, { status: 401, headers });
       if (path === "/api/logout" && request.method === "POST") return Response.json({ ok: true }, { headers: { ...headers, "Set-Cookie": CLEAR_COOKIE } });
       const bot = env.MC_BOT.getByName("simpfun-world-v3");
@@ -87,6 +91,7 @@ export default {
         if (path === "/api/world" && request.method === "GET") return Response.json(await bot.world(), { headers });
         if (path === "/api/bot/start" && request.method === "POST") {
           const body = await limitedJSON(request);
+          if (!body || (body.username !== undefined && typeof body.username !== "string")) return Response.json({ error: "启动参数无效" }, { status: 400, headers });
           return Response.json(await bot.start(typeof body?.username === "string" ? body.username : "CodexBot"), { headers });
         }
         if (path === "/api/bot/stop" && request.method === "POST") return Response.json(await bot.stop(), { headers });
@@ -109,7 +114,7 @@ export default {
           return Response.json(await probe(serverTarget(body)), { headers });
         }
       } catch (error) {
-        return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: 400, headers });
+        return Response.json({ error: error instanceof Error ? error.message : String(error) }, { status: error instanceof RequestBodyError ? error.status : 400, headers });
       }
       return Response.json({ error: "接口不存在或方法不正确" }, { status: 404, headers });
     }
@@ -129,13 +134,3 @@ export default {
     return new Response("Use /worker, /do, or /runtime", { status: 404 });
   },
 } satisfies ExportedHandler<Env>;
-
-async function limitedJSON(request: Request): Promise<Record<string, unknown> | null> {
-  if (Number(request.headers.get("Content-Length") ?? 0) > 1024) return null;
-  const text = await request.text();
-  if (text.length > 1024) return null;
-  try {
-    const value: unknown = JSON.parse(text);
-    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
-  } catch { return null; }
-}

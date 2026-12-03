@@ -5,7 +5,7 @@ const encoder = new TextEncoder();
 const TTL = 12 * 60 * 60;
 
 function secret(env: Env): string {
-  if (!env.ADMIN_PASSWORD || env.ADMIN_PASSWORD.length < 20) throw Error("ADMIN_PASSWORD secret must be at least 20 characters");
+  if (!env.ADMIN_PASSWORD) throw Error("ADMIN_PASSWORD secret is not configured");
   return env.ADMIN_PASSWORD;
 }
 function toHex(bytes: ArrayBuffer): string {

@@ -4,3 +4,4 @@ node_modules/
 .env*
 test-results/
 .admin-credentials.txt
+public/vendor/
